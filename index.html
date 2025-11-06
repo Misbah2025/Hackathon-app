@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HabitGrid: Custom Tracker</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Lucide Icons for aesthetic UI elements -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Set Inter font family -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fc; /* Light blue background for a clean, fresh look */
+        }
+        /* Custom scrollbar for better aesthetics */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-thumb { background: #0d9488; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #0f766e; }
+        .habit-card {
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .habit-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        /* CSS for the modal backdrop transition */
+        .modal-transition {
+            transition: opacity 0.3s ease-in-out;
+        }
+        /* Utility class for hiding with transition */
+        .habit-list-hidden {
+            max-height: 0;
+            overflow: hidden;
+            opacity: 0;
+            transition: max-height 0.4s ease-out, opacity 0.3s ease-out;
+        }
+        /* Utility class for showing with transition */
+        .habit-list-visible {
+            max-height: 2000px; /* A large value to allow the content to show */
+            opacity: 1;
+            transition: max-height 0.4s ease-in, opacity 0.3s ease-in 0.1s;
+        }
+    </style>
+</head>
+<body class="min-h-screen">
+
+    <script>
+        // --- CONSTANTS ---
+        const STORAGE_KEY = 'habitGridData';
+        const VISIBILITY_KEY = 'habitsVisible'; 
+        
+        // --- UTILITY FUNCTIONS ---
+
+        // Utility to get today's date string (YYYY-MM-DD)
+        const getTodayDate = () => new Date().toISOString().split('T')[0];
+
+        // Utility to get yesterday's date string (YYYY-MM-DD)
+        const getYesterdayDate = () => {
+            const d = new Date();
+            d.setDate(d.getDate() - 1);
+            return d.toISOString().split('T')[0];
+        };
+
+        // Utility to generate a simple unique ID for custom habits
+        const generateUniqueId = (name) => {
+            return name.toLowerCase().replace(/\s+/g, '-') + '-' + Math.random().toString(36).substring(2, 9);
+        };
+
+
+        // --- GLOBAL STATE INITIALIZATION ---
+        let habitsVisible = localStorage.getItem(VISIBILITY_KEY) === 'false' ? false : true; 
+        
+        // Dictionary of all hardcoded English strings used in the UI
+        const UI_TEXT = {
+            'totalScoreTitle': 'Total SDG Score',
+            'maxStreakTitle': 'Max Habit Streak',
+            'lifetimeGoalTitle': 'Lifetime Goal Progress',
+            'dailyCompletionTitle': 'Daily Completion Progress',
+            'totalHabitsCompleted': 'Total Habits Completed:',
+            'habitsLoaded': 'Habits loaded successfully from local storage.',
+            'loadingHabits': 'Loading habits...',
+            'habitsListTitle': 'Daily Green Habits',
+            'toggleHabits': 'Habits List',
+            'habitInspirationTitle': 'Habit Inspiration',
+            'adoptHabitButton': 'Adopt Habit',
+            'createCustomHabitTitle': 'Create Custom Habit',
+            'habitNameLabel': 'Habit Name',
+            'scoreValueLabel': 'Points Value (1-100)',
+            'descriptionLabel': 'Description',
+            'descriptionPlaceholder': 'What does completing this habit involve?',
+            'iconLabel': 'Icon',
+            'colorLabel': 'Color',
+            'addHabitButton': 'Add Habit to Tracker',
+            'communityChallengesTitle': 'Community Challenges',
+            'yourBadgesTitle': 'Your Badges',
+            'viewAllChallenges': 'View All Challenges →',
+            'dataSaved': 'Data saved locally in browser.',
+            'dayStreak': 'Day Streak',
+            'pointsEarned': 'Points Earned',
+            'completedLocked': 'Completed & Locked',
+            'pointsSuffix': 'Points',
+            'awesomeButton': 'Awesome!',
+            'ecoWarriorTitle': "Eco-Warrior Upgrade Unlocked!",
+            'ecoWarriorMessage': "Completing the Daily Challenge and another habit today shows powerful commitment. You've earned the path to an Eco-Warrior Upgrade!",
+            // Nudges
+            'lowScoreNudge': 'Nudge: Your score is low. Complete the **Today\'s Green Challenge** for a quick 100 point boost!',
+            'highScoreNudge': 'Nudge: Great job! Your actions are creating a local impact. Keep up the high score!',
+            // Placeholders
+            'noSuggestions': 'You\'re tracking all suggested habits! Amazing!',
+            'loadingNudge': 'Loading personalized Nudge...',
+            // Modals and Alerts
+            'errorHabitAlreadyCompleted': 'Error: [HABIT_NAME] is already completed today.',
+            'errorHabitNotFound': 'Error: Habit not found.',
+            'errorFormValidation': '⚠️ Please fill in all fields with valid data (Name, Description, Icon, Color, and Score > 0).',
+            'statusHabitAdopted': '✨ Adopted: [HABIT_NAME] is now tracked.',
+            'statusCustomHabitAdded': '🚀 Custom habit "[HABIT_NAME]" added successfully.',
+            'statusCompleted': '✅ Completed [HABIT_NAME]! You earned [SCORE] points. Streak: [STREAK] 🔥',
+            'statusCompletedDaily': '🎉 Daily Challenge finished! (+[SCORE] Points).',
+            'statusUnchecked': '↩️ Unchecked [HABIT_NAME]. Score adjusted by -[SCORE].',
+            'errorHabitLocked': '⚠️ **Habit Locked:** [HABIT_NAME] is completed for today and cannot be unchecked.',
+            'customHabitModalTitle': 'Custom Habit Created!',
+            'customHabitModalMessage': '[HABIT_NAME] (+[SCORE] Pts) is ready to be tracked!',
+            'adoptHabitModalTitle': 'New Habit Adopted!',
+            'adoptHabitModalMessage': '[HABIT_NAME] has been added to your Daily Green Habits list. Start tracking it today!',
+        };
+
+        // Utility to get text (No translation logic needed anymore, just direct lookup)
+        const getText = (key, replacements = {}) => {
+            let result = UI_TEXT[key] || key; 
+
+            for (const placeholder in replacements) {
+                const regex = new RegExp(`\\\\]`, 'g');
+                result = result.replace(regex, replacements[placeholder]);
+            }
+            return result;
+        };
+
+
+        // Default list of habits (pre-selected for all users)
+        const DEFAULT_HABITS = [
+            // Standard Habits (5 points)
+            { id: 'water', name: 'Conserve Water (10 mins)', icon: 'droplet', color: 'blue', description: 'Take a shorter shower or fix a leaky tap.', totalScore: 0, streak: 0, lastCompleted: null, todayCompleted: false, scoreValue: 5 },
+            { id: 'energy', name: 'Conserve Energy (Turn off AC)', icon: 'zap', color: 'red', description: 'Turn off lights/AC when leaving a room.', totalScore: 0, streak: 0, lastCompleted: null, todayCompleted: false, scoreValue: 5 },
+            { id: 'transport', name: 'Green Transport (Public/Walk)', icon: 'bus', color: 'green', description: 'Choose public transport, cycling, or walking.', totalScore: 0, streak: 0, lastCompleted: null, todayCompleted: false, scoreValue: 5 },
+            { id: 'recycle', name: 'Smart Waste Sorting', icon: 'trash-2', color: 'yellow', description: 'Separate plastics, paper, and glass correctly for recycling.', totalScore: 0, streak: 0, lastCompleted: null, todayCompleted: false, scoreValue: 5 },
+            // Daily Challenge Habit (100 points)
+            { id: 'daily-challenge', name: 'Today\'s Green Challenge', icon: 'award', color: 'purple', description: 'Complete one extra, deep green action today for a massive score boost!', totalScore: 0, streak: 0, lastCompleted: null, todayCompleted: false, scoreValue: 100 },
+        ];
+
+        // Pool of suggested habits that users can adopt
+        const SUGGESTED_HABITS_POOL = [
+            { id: 'plant', name: 'Water a Plant', icon: 'flower', color: 'teal', description: 'Nurture a plant or start a small garden.', scoreValue: 5 },
+            { id: 'lights', name: 'Use LED Lights', icon: 'lightbulb', color: 'yellow', description: 'Replace one old bulb with a high-efficiency LED.', scoreValue: 10 },
+            { id: 'compost', name: 'Start Composting', icon: 'container', color: 'orange', description: 'Collect food scraps for composting (2 days/week).', scoreValue: 15 },
+            { id: 'meatless', name: 'Meatless Meal', icon: 'carrot', color: 'pink', description: 'Prepare or order one vegetarian/vegan meal today.', scoreValue: 10 },
+            { id: 'paperless', name: 'Go Paperless', icon: 'notebook', color: 'indigo', description: 'Opt for digital receipts and notes instead of paper.', scoreValue: 5 },
+        ];
+
+        // List of icon options available for custom habits
+        const ICON_OPTIONS = [
+            { name: 'Feather', icon: 'feather' },
+            { name: 'Home', icon: 'home' },
+            { name: 'Heart', icon: 'heart' },
+            { name: 'Book', icon: 'book' },
+            { name: 'Coffee', icon: 'coffee' },
+            { name: 'Microwave', icon: 'microwave' },
+            { name: 'Moon', icon: 'moon' },
+            { name: 'Sun', icon: 'sun' },
+            { name: 'Zap', icon: 'zap' },
+        ];
+        
+        // List of color options available for custom habits
+        const COLOR_OPTIONS = [
+            'teal', 'blue', 'green', 'yellow', 'red', 'pink', 'indigo', 'purple'
+        ];
+
+
+        // --- LOCAL STORAGE FUNCTIONS ---
+
+        // Loads habit data from localStorage or returns defaults
+        const loadHabitsFromStorage = () => {
+            try {
+                const storedData = localStorage.getItem(STORAGE_KEY);
+                let habits = storedData ? JSON.parse(storedData) : [];
+                
+                const habitMap = new Map();
+                habits.forEach(h => { habitMap.set(h.id, h); });
+                
+                // Ensure default habits are always present if not already tracked
+                DEFAULT_HABITS.forEach(defaultHabit => {
+                    if (!habitMap.has(defaultHabit.id)) {
+                        habitMap.set(defaultHabit.id, defaultHabit);
+                    }
+                });
+
+                const allSources = [...DEFAULT_HABITS, ...SUGGESTED_HABITS_POOL];
+
+                const today = getTodayDate();
+                const updatedHabits = Array.from(habitMap.values()).map(habit => {
+                    // Update habit properties from source if they are missing
+                    const source = allSources.find(h => h.id === habit.id);
+                    if (source) {
+                        habit = { ...source, ...habit }; 
+                    }
+
+                    // Reset todayCompleted if the day has passed
+                    if (habit.lastCompleted !== today) {
+                        habit.todayCompleted = false;
+                    }
+                    return habit;
+                });
+                
+                saveHabitsToStorage(updatedHabits);
+                return updatedHabits;
+
+            } catch (error) {
+                console.error("Error loading or parsing habit data:", error);
+                saveHabitsToStorage(DEFAULT_HABITS);
+                return DEFAULT_HABITS;
+            }
+        };
+
+        // Saves habit data to localStorage
+        const saveHabitsToStorage = (habits) => {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(habits));
+                document.getElementById('status-message').textContent = getText('dataSaved');
+                return true;
+            } catch (error) {
+                console.error("Error saving habit data:", error);
+                return false;
+            }
+        };
+
+
+        // --- APPLICATION LOGIC ---
+
+        // Toggles the visibility of the habit list container
+        window.toggleHabitList = () => {
+            habitsVisible = !habitsVisible;
+            localStorage.setItem(VISIBILITY_KEY, habitsVisible);
+            
+            const container = document.getElementById('habit-list-container');
+            const buttonIcon = document.getElementById('toggle-habits-icon');
+            
+            if (habitsVisible) {
+                container.classList.remove('habit-list-hidden');
+                container.classList.add('habit-list-visible');
+                buttonIcon.setAttribute('data-lucide', 'chevron-up');
+            } else {
+                container.classList.remove('habit-list-visible');
+                container.classList.add('habit-list-hidden');
+                buttonIcon.setAttribute('data-lucide', 'chevron-down');
+            }
+            lucide.createIcons(); // Re-render icon
+        }
+        
+        // Handles adding a new habit from the suggestion pool to the user's active list
+        window.adoptHabit = (habitId) => {
+            const habits = loadHabitsFromStorage();
+            const suggestedHabit = SUGGESTED_HABITS_POOL.find(h => h.id === habitId);
+
+            if (!suggestedHabit) {
+                document.getElementById('status-message').textContent = getText('errorHabitNotFound');
+                return;
+            }
+            
+            if (habits.some(h => h.id === habitId)) {
+                 document.getElementById('status-message').textContent = getText('errorHabitAlreadyCompleted', { 'HABIT_NAME': suggestedHabit.name });
+                return;
+            }
+
+            const newHabit = {
+                ...suggestedHabit,
+                totalScore: 0,
+                streak: 0,
+                lastCompleted: null,
+                todayCompleted: false,
+            };
+
+            habits.push(newHabit);
+            saveHabitsToStorage(habits);
+            
+            showModal({
+                title: getText('adoptHabitModalTitle'),
+                message: getText('adoptHabitModalMessage', { 'HABIT_NAME': suggestedHabit.name }),
+                icon: "sparkles",
+                color: suggestedHabit.color
+            });
+
+            document.getElementById('status-message').textContent = getText('statusHabitAdopted', { 'HABIT_NAME': suggestedHabit.name });
+            setupHabitListener(); // Re-render the UI
+        };
+
+        /**
+         * Function to handle adding a custom habit from the form.
+         * This function implements manual habit creation logic.
+         */
+        window.addCustomHabit = () => {
+            const nameInput = document.getElementById('custom-habit-name');
+           // const scoreInput = document.getElementById('custom-habit-score');
+            const descInput = document.getElementById('custom-habit-desc');
+            const iconInput = document.getElementById('custom-habit-icon');
+            const colorInput = document.getElementById('custom-habit-color');
+
+            const name = nameInput.value.trim();
+            //const score = parseInt(scoreInput.value, 10);
+            const description = descInput.value.trim();
+            const icon = iconInput.value;
+            const color = colorInput.value;
+
+            // Simple Form Validation
+           // if (!name || isNaN(score) || score <= 0 || score > 100 || !description || !icon || !color) {
+               // document.getElementById('status-message').textContent = getText('errorFormValidation');
+              //  return;
+           // }
+
+            const habits = loadHabitsFromStorage();
+
+            const newHabit = {
+                id: generateUniqueId(name),
+                name: name,
+                icon: icon,
+                color: color,
+                description: description,
+                //scoreValue: score,
+                totalScore: 0,
+                streak: 0,
+                lastCompleted: null,
+                todayCompleted: false,
+            };
+
+            // Add the new habit to the list
+            habits.push(newHabit);
+            saveHabitsToStorage(habits);
+
+            // Clear form and show confirmation
+            nameInput.value = '';
+           // scoreInput.value = '5'; // Reset to default
+            descInput.value = '';
+            iconInput.value = ICON_OPTIONS[0].icon;
+            colorInput.value = COLOR_OPTIONS[0];
+
+            showModal({
+                title: getText('customHabitModalTitle'),
+                message: getText('customHabitModalMessage', { 'HABIT_NAME': newHabit.name, 'SCORE': newHabit.scoreValue }),
+                icon: "rocket",
+                color: newHabit.color
+            });
+
+            document.getElementById('status-message').textContent = getText('statusCustomHabitAdded', { 'HABIT_NAME': newHabit.name });
+            setupHabitListener(); // Re-render the UI
+        };
+
+
+        // Main function to load and render the dashboard
+        const setupHabitListener = () => {
+            const habitsData = loadHabitsFromStorage();
+            
+            let totalScore = 0;
+            let maxStreak = 0;
+            let habitsCompletedToday = 0;
+            let dailyChallengeCompleted = false;
+            const totalHabits = habitsData.length;
+            const today = getTodayDate();
+
+            habitsData.forEach(habit => {
+                totalScore += habit.totalScore || 0;
+                maxStreak = Math.max(maxStreak, habit.streak || 0);
+                
+                if (habit.lastCompleted === today && habit.todayCompleted) {
+                    habitsCompletedToday++;
+                    if (habit.id === 'daily-challenge') {
+                        dailyChallengeCompleted = true;
+                    }
+                }
+            });
+
+            // Condition for Nudge: Daily Challenge is done AND at least one other habit is done (total completed >= 2)
+            if (dailyChallengeCompleted && habitsCompletedToday >= 2) {
+                showModal({
+                    title: getText('ecoWarriorTitle'),
+                    message: getText('ecoWarriorMessage'),
+                    icon: "trophy",
+                    color: "teal"
+                });
+            }
+
+            const progressPercentage = totalHabits > 0 ? Math.round((habitsCompletedToday / totalHabits) * 100) : 0;
+            
+            renderHabits(habitsData, today);
+            renderDashboardStats(totalScore, maxStreak, habitsCompletedToday, totalHabits, progressPercentage);
+            renderSuggestions(habitsData); // Render the suggestions card
+            
+            // Initialize the list visibility based on stored state
+            const container = document.getElementById('habit-list-container');
+            const buttonIcon = document.getElementById('toggle-habits-icon');
+             if (container && buttonIcon) {
+                if (habitsVisible) {
+                    container.classList.remove('habit-list-hidden');
+                    container.classList.add('habit-list-visible');
+                    buttonIcon.setAttribute('data-lucide', 'chevron-up');
+                } else {
+                    container.classList.remove('habit-list-visible');
+                    container.classList.add('habit-list-hidden');
+                    buttonIcon.setAttribute('data-lucide', 'chevron-down');
+                }
+             }
+
+            // Update the status message
+            const statusEl = document.getElementById('status-message');
+            if (statusEl.textContent.startsWith('Connecting') || statusEl.textContent.startsWith('Loading')) {
+                 statusEl.textContent = getText('habitsLoaded');
+            }
+        };
+
+
+        // Function to handle habit completion (now uses localStorage)
+        window.completeHabit = (habitId, isCompleted) => {
+            const habits = loadHabitsFromStorage();
+            const habitIndex = habits.findIndex(h => h.id === habitId);
+            const today = getTodayDate();
+
+            if (habitIndex === -1) {
+                document.getElementById('status-message').textContent = getText('errorHabitNotFound');
+                return;
+            }
+
+            const currentHabit = habits[habitIndex];
+            const scoreToModify = currentHabit.scoreValue || 5;
+            const isDailyChallenge = habitId === 'daily-challenge';
+            let statusMessage = '';
+
+            if (isCompleted) {
+                // 1. Completion Logic
+                if (currentHabit.lastCompleted === today && currentHabit.todayCompleted) {
+                    document.getElementById('status-message').textContent = getText('errorHabitAlreadyCompleted', { 'HABIT_NAME': currentHabit.name });
+                    return;
+                }
+                
+                const yesterday = getYesterdayDate();
+
+                // Calculate New Streak
+                let newStreak = 1;
+                if (currentHabit.lastCompleted === yesterday) {
+                    newStreak = (currentHabit.streak || 0) + 1;
+                } else {
+                    newStreak = 1;
+                }
+
+                // Update Local State
+                currentHabit.todayCompleted = true;
+                currentHabit.lastCompleted = today;
+                currentHabit.totalScore = (currentHabit.totalScore || 0) + scoreToModify;
+                currentHabit.streak = newStreak;
+
+                // Set different status/modal based on habit type
+                if (isDailyChallenge) {
+                    showModal({
+                        title: getText('customHabitModalTitle'),
+                        message: `You earned a massive ${scoreToModify} points! Your commitment to this deep green action makes a real difference. Keep the momentum going!`,
+                        icon: "zap",
+                        color: "purple"
+                    });
+                    statusMessage = getText('statusCompletedDaily', { 'SCORE': scoreToModify });
+                } else {
+                    statusMessage = getText('statusCompleted', { 'HABIT_NAME': currentHabit.name, 'SCORE': scoreToModify, 'STREAK': newStreak });
+                }
+
+
+            } else {
+                // 2. Uncompletion/Rollback Logic - ONLY ALLOWED IF HABIT IS NOT COMPLETED TODAY
+                
+                if (currentHabit.lastCompleted === today && currentHabit.todayCompleted) {
+                    document.getElementById('status-message').textContent = getText('errorHabitLocked', { 'HABIT_NAME': currentHabit.name });
+                    return;
+                }
+
+                // This section should technically not be reachable if the button is disabled, but kept for robustness.
+                currentHabit.todayCompleted = false;
+                if (currentHabit.lastCompleted === today) {
+                    currentHabit.totalScore = Math.max(0, (currentHabit.totalScore || 0) - scoreToModify); 
+                }
+                currentHabit.streak = 0;
+                currentHabit.lastCompleted = null; 
+
+                statusMessage = getText('statusUnchecked', { 'HABIT_NAME': currentHabit.name, 'SCORE': scoreToModify });
+            }
+
+            // Save and Re-render
+            habits[habitIndex] = currentHabit;
+            saveHabitsToStorage(habits);
+            document.getElementById('status-message').textContent = statusMessage; // Update UI status
+            setupHabitListener(); // Re-render the UI (stats and cards)
+        };
+
+
+        // Function to show a generic modal with dynamic content
+        window.showModal = (content) => {
+            const modal = document.getElementById('action-modal');
+            
+            // Set dynamic content
+            document.getElementById('modal-icon').innerHTML = getIconMarkup(content.icon || 'star', 'w-12 h-12 mx-auto mb-4 animate-bounce text-white');
+            document.getElementById('modal-icon-container').className = `inline-block rounded-full p-4 bg-${content.color}-500 mb-4`;
+            document.getElementById('modal-title').textContent = content.title;
+            document.getElementById('modal-message').textContent = content.message;
+            document.getElementById('modal-button').textContent = getText('awesomeButton');
+            document.getElementById('modal-button').className = `w-full bg-${content.color}-500 text-white py-3 rounded-lg font-semibold hover:bg-${content.color}-600 transition-colors shadow-lg`;
+
+            // Show modal
+            modal.classList.remove('hidden');
+            lucide.createIcons();
+        };
+
+        // Function to hide the modal (accessible from the button)
+        window.hideModal = () => {
+            const modal = document.getElementById('action-modal');
+            modal.classList.add('hidden');
+        };
+
+        // --- UI RENDERING FUNCTIONS ---
+
+        const getIconMarkup = (name, className = 'w-6 h-6') => {
+            return `<i data-lucide="${name}" class="${className}"></i>`;
+        };
+        
+        const renderDashboardStats = (totalScore, maxStreak, habitsCompletedToday, totalHabits, progressPercentage) => {
+            const LIFETIME_TARGET_SCORE = 5000;
+            let lifetimeProgressPercentage = Math.min(100, Math.round((totalScore / LIFETIME_TARGET_SCORE) * 100));
+
+            document.getElementById('total-score').textContent = totalScore;
+            document.getElementById('max-streak').textContent = maxStreak;
+            
+            document.getElementById('lifetime-progress-percent').textContent = lifetimeProgressPercentage;
+            
+            // Update the completion text
+            document.getElementById('completion-count-label').textContent = getText('totalHabitsCompleted');
+            document.getElementById('completion-count-value').textContent = `${habitsCompletedToday} / ${totalHabits}`;
+            document.getElementById('progress-percent').textContent = progressPercentage;
+            document.getElementById('progress-bar-fill').style.width = `${progressPercentage}%`;
+
+            const nudgeEl = document.getElementById('ai-nudge');
+            
+            // Get localized nudge messages
+            const lowScoreNudge = getText('lowScoreNudge');
+            const highScoreNudge = getText('highScoreNudge');
+
+            if (totalScore < 50) { 
+                nudgeEl.innerHTML = `
+                    <div class="bg-yellow-100 border-l-4 border-yellow-500 text-yellow-800 p-3 rounded-r-lg flex items-center shadow-inner">
+                        <i data-lucide="sparkles" class="w-5 h-5 mr-2 text-yellow-600 flex-shrink-0"></i>
+                        <p class="text-sm font-medium">${lowScoreNudge}</p>
+                    </div>
+                `;
+            } else {
+                nudgeEl.innerHTML = `
+                    <div class="bg-teal-100 border-l-4 border-teal-500 text-teal-800 p-3 rounded-r-lg flex items-center shadow-inner">
+                        <i data-lucide="thumbs-up" class="w-5 h-5 mr-2 text-teal-600 flex-shrink-0"></i>
+                        <p class="text-sm font-medium">${highScoreNudge}</p>
+                    </div>
+                `;
+            }
+            lucide.createIcons();
+        };
+
+        const renderHabits = (habits, today) => {
+            const container = document.getElementById('habit-list-content'); 
+            container.innerHTML = '';
+
+            habits.sort((a, b) => {
+                if (a.id === 'daily-challenge') return -1;
+                if (b.id === 'daily-challenge') return 1;
+                return a.name.localeCompare(b.name);
+            }).forEach(habit => {
+                const isCompletedToday = habit.lastCompleted === today && habit.todayCompleted;
+                const scoreValue = habit.scoreValue || 5;
+                const buttonDisabled = isCompletedToday; 
+                
+                const bgColor = `bg-${habit.color}-500`;
+                let cardClass = isCompletedToday ? 'border-4 border-teal-500 shadow-xl' : 'border border-gray-200';
+                
+                if (habit.id === 'daily-challenge' && !isCompletedToday) {
+                    cardClass = 'border-4 border-purple-500 bg-purple-50 shadow-xl ring-2 ring-purple-300';
+                } else if (habit.id === 'daily-challenge' && isCompletedToday) {
+                    cardClass = 'border-4 border-teal-500 shadow-2xl bg-teal-50';
+                }
+
+                
+                const buttonText = isCompletedToday ? getText('completedLocked') : `+${scoreValue} ${getText('pointsSuffix')}`;
+                const buttonIcon = isCompletedToday ? 'lock' : 'circle';
+                let buttonClass = '';
+
+                if (isCompletedToday) {
+                    buttonClass = 'bg-gray-400 text-gray-700 cursor-not-allowed shadow-none';
+                } else if (habit.id === 'daily-challenge') {
+                    buttonClass = 'bg-purple-600 text-white hover:bg-purple-700';
+                } else {
+                    buttonClass = 'bg-white text-gray-800 border border-gray-300 hover:bg-gray-100';
+                }
+
+                const dayStreakText = getText('dayStreak');
+                const pointsEarnedText = getText('pointsEarned');
+
+                const card = document.createElement('div');
+                card.className = `habit-card p-5 bg-white rounded-xl shadow-lg flex flex-col justify-between ${cardClass}`;
+                card.innerHTML = `
+                    <!-- Habit Header -->
+                    <div class="flex items-center mb-4">
+                        <div class="p-3 rounded-full ${bgColor} text-white mr-4 flex-shrink-0">
+                            ${getIconMarkup(habit.icon, 'w-6 h-6')}
+                        </div>
+                        <div>
+                            <h3 class="text-xl font-bold text-gray-800">${habit.name}</h3>
+                            <p class="text-sm text-gray-500">${habit.description}</p>
+                        </div>
+                    </div>
+
+                    <!-- Stats and Action -->
+                    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center">
+                        <!-- Stats -->
+                        <div class="flex space-x-4 mb-3 sm:mb-0">
+                            <div class="text-center">
+                                <span class="block text-2xl font-extrabold text-gray-800">${habit.streak || 0}</span>
+                                <span class="text-xs text-gray-500">${dayStreakText}</span>
+                            </div>
+                            <div class="text-center">
+                                <span class="block text-2xl font-extrabold text-gray-800">${habit.totalScore || 0}</span>
+                                <span class="text-xs text-gray-500">${pointsEarnedText}</span>
+                            </div>
+                        </div>
+                        
+                        <!-- Action Button -->
+                        <button 
+                            onclick="${buttonDisabled ? '' : `completeHabit('${habit.id}', ${!isCompletedToday})`}" 
+                            ${buttonDisabled ? 'disabled' : ''}
+                            class="flex items-center justify-center w-full sm:w-auto px-4 py-2 rounded-full font-semibold text-sm transition-all duration-150 ease-in-out shadow-md ${buttonClass}"
+                        >
+                            ${getIconMarkup(buttonIcon, 'w-4 h-4 mr-2')}
+                            ${buttonText}
+                        </button>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+            lucide.createIcons();
+        };
+
+        // Renders the list of suggested habits that the user is not currently tracking
+        const renderSuggestions = (currentHabits) => {
+            const container = document.getElementById('habit-suggestion-list');
+            container.innerHTML = ''; // Clear previous content
+
+            const currentHabitIds = new Set(currentHabits.map(h => h.id));
+            
+            const suggestions = SUGGESTED_HABITS_POOL.filter(s => !currentHabitIds.has(s.id)).slice(0, 3);
+            const adoptButtonText = getText('adoptHabitButton');
+
+            if (suggestions.length === 0) {
+                container.innerHTML = `
+                    <div class="p-4 bg-green-50 rounded-lg text-center text-green-700 border border-green-200">
+                        <i data-lucide="check-circle" class="w-5 h-5 mx-auto mb-1"></i>
+                        <p class="text-sm font-medium">${getText('noSuggestions')}</p>
+                    </div>
+                `;
+            } else {
+                suggestions.forEach(suggestion => {
+                    const suggestionElement = document.createElement('div');
+                    suggestionElement.className = 'p-3 bg-white rounded-xl shadow-sm border border-gray-200 flex flex-col sm:flex-row items-start sm:items-center justify-between';
+                    
+                    suggestionElement.innerHTML = `
+                        <div class="flex items-center mb-2 sm:mb-0">
+                            <div class="p-2 rounded-full bg-${suggestion.color}-100 text-${suggestion.color}-600 mr-3 flex-shrink-0">
+                                ${getIconMarkup(suggestion.icon, 'w-5 h-5')}
+                            </div>
+                            <div>
+                                <p class="text-sm font-semibold text-gray-800">${suggestion.name} <span class="text-xs text-gray-500 ml-1">(+${suggestion.scoreValue} ${getText('pointsSuffix')})</span></p>
+                                <p class="text-xs text-gray-500">${suggestion.description}</p>
+                            </div>
+                        </div>
+                        <button 
+                            onclick="adoptHabit('${suggestion.id}')"
+                            class="w-full sm:w-auto mt-2 sm:mt-0 px-3 py-1.5 text-xs font-semibold rounded-full bg-green-500 text-white hover:bg-green-600 transition-colors"
+                        >
+                            ${adoptButtonText}
+                        </button>
+                    `;
+                    container.appendChild(suggestionElement);
+                });
+            }
+            lucide.createIcons();
+        };
+
+        // Renders the select options for the custom habit form
+        const renderCustomHabitFormOptions = () => {
+            const iconSelect = document.getElementById('custom-habit-icon');
+            const colorSelect = document.getElementById('custom-habit-color');
+
+            // Render Icons
+            iconSelect.innerHTML = ICON_OPTIONS.map(opt => 
+                `<option value="${opt.icon}" ${opt.icon === 'feather' ? 'selected' : ''}>${opt.name}</option>`
+            ).join('');
+
+            // Render Colors
+            colorSelect.innerHTML = COLOR_OPTIONS.map(color => 
+                `<option value="${color}" class="bg-${color}-100" ${color === 'teal' ? 'selected' : ''}>${color.charAt(0).toUpperCase() + color.slice(1)}</option>`
+            ).join('');
+        };
+
+
+        // --- RUN INITIALIZATION ---
+        window.onload = () => {
+             // 1. Initialize Lucide Icons
+             lucide.createIcons();
+             // 2. Render form options
+             renderCustomHabitFormOptions();
+             // 3. Load and render habits
+             setupHabitListener(); 
+        };
+        
+    </script>
+
+    <!-- Main Application Container -->
+    <div class="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+
+        <!-- Header and Navigation -->
+        <header class="flex justify-between items-center py-4 border-b border-gray-200 mb-6">
+            <div class="flex items-center">
+                <i data-lucide="leaf" class="w-8 h-8 text-teal-500 mr-2 flex-shrink-0"></i>
+                <h1 class="text-2xl sm:text-3xl font-extrabold text-gray-800 truncate">HabitGrid</h1>
+            </div>
+            <div class="flex items-center space-x-4">
+                <!-- Status Message -->
+                <span id="status-message" class="text-xs text-gray-400 truncate max-w-xs">${getText('dataSaved')}</span>
+                <div class="relative flex-shrink-0">
+                    <!-- USER BUTTON (Profile/Dashboard Link) -->
+                    <button class="p-2 rounded-full bg-teal-500 text-white hover:bg-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2 shadow-md transition-all duration-300 hover:shadow-lg hover:scale-105">
+                         <i data-lucide="user" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Dashboard Grid (Default: 1 Column, Large screens: 3 Columns) -->
+        <main class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            <!-- Column 1 & 2: Main Dashboard & Habits (Spans 2 columns on desktop) -->
+            <div class="lg:col-span-2 space-y-6">
+
+                <!-- 1. AI Nudge Banner -->
+                <div id="ai-nudge">
+                    <!-- Content rendered by JavaScript -->
+                    <div class="bg-white p-4 rounded-xl shadow-lg border-l-4 border-gray-300">
+                        <p class="text-gray-500 animate-pulse">${getText('loadingNudge')}</p>
+                    </div>
+                </div>
+
+                <!-- 2. Key Metrics Overview (Responsive Grid: 1 Col on tiny, 2 Col on small, 4 Col on medium) -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+                    <!-- Total Score -->
+                    <div class="bg-white p-5 rounded-xl shadow-lg flex items-center justify-between border-b-4 border-teal-500">
+                        <div>
+                            <p class="text-sm font-medium text-gray-500">Total Score</p>
+                            <span id="total-score" class="text-3xl sm:text-4xl font-extrabold text-teal-700">0</span>
+                        </div>
+                        <i data-lucide="trending-up" class="w-8 h-8 sm:w-10 sm:h-10 text-teal-400 opacity-70"></i>
+                    </div>
+
+                    <!-- Max Streak -->
+                    <div class="bg-white p-5 rounded-xl shadow-lg flex items-center justify-between border-b-4 border-yellow-500">
+                        <div>
+                            <p class="text-sm font-medium text-gray-500">Max Streak</p>
+                            <span id="max-streak" class="text-3xl sm:text-4xl font-extrabold text-yellow-700">0</span>
+                        </div>
+                        <i data-lucide="flame" class="w-8 h-8 sm:w-10 sm:h-10 text-yellow-400 opacity-70"></i>
+                    </div>
+                    
+                    <!-- Lifetime Goal Progress Card (Percentage only) -->
+                    <div class="bg-white p-5 rounded-xl shadow-lg flex items-center justify-between border-b-4 border-pink-500">
+                        <div>
+                            <p class="text-sm font-medium text-gray-500">Life time Progress</p>
+                            <span id="lifetime-progress-percent" class="text-3xl sm:text-4xl font-extrabold text-pink-700">0</span>
+                            <span class="text-xl sm:text-2xl font-semibold text-pink-500">%</span>
+                        </div>
+                        <i data-lucide="trophy" class="w-8 h-8 sm:w-10 sm:h-10 text-pink-400 opacity-70"></i>
+                    </div>
+
+                    <!-- Daily Completion Progress Card (Kept to show daily count) -->
+                    <div class="bg-white p-5 rounded-xl shadow-lg border-b-4 border-indigo-500">
+                        <div class="flex items-center justify-between mb-3">
+                            <div>
+                                <p class="text-sm font-medium text-gray-500">Daily progress</p>
+                                <span id="progress-percent" class="text-3xl sm:text-4xl font-extrabold text-indigo-700">0</span>
+                                <span class="text-xl sm:text-2xl font-semibold text-indigo-500">%</span>
+                            </div>
+                            <i data-lucide="target" class="w-8 h-8 sm:w-10 sm:h-10 text-indigo-400 opacity-70"></i>
+                        </div>
+                        
+                        <!-- Progress Bar -->
+                        <div class="w-full bg-gray-200 rounded-full h-2.5 mb-3">
+                            <div id="progress-bar-fill" class="bg-indigo-500 h-2.5 rounded-full transition-all duration-500" style="width: 0%"></div>
+                        </div>
+
+                        <!-- Total Habit Completion Count -->
+                        <div class="text-sm text-center font-medium text-gray-600">
+                            <span id="completion-count-label">Habit List</span> <span id="completion-count-value" class="font-bold text-indigo-700">0 / 0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. Habit Tracking List -->
+                <div class="bg-white p-4 sm:p-6 rounded-xl shadow-lg">
+                    <!-- Header with Toggle Button -->
+                    <div class="flex justify-between items-center mb-4">
+                        <h2 class="text-xl sm:text-2xl font-bold text-gray-800 flex items-center">
+                            <i data-lucide="calendar-check" class="w-5 h-5 mr-2 text-teal-500"></i>
+                            Habit Lists
+                        </h2>
+                        <button onclick="toggleHabitList()" class="flex items-center text-sm font-semibold text-teal-600 hover:text-teal-800 px-3 py-1 rounded-full bg-teal-50 hover:bg-teal-100 transition-colors">
+                            <span class="hidden sm:inline">Habit Lists</span>
+                            <i id="toggle-habits-icon" data-lucide="chevron-up" class="w-5 h-5 ml-1 transition-transform"></i>
+                        </button>
+                    </div>
+
+                    <!-- Habit List Container (Visibility controlled by JS) -->
+                    <div id="habit-list-container" class="space-y-4 habit-list-visible">
+                         <div id="habit-list-content">
+                            <!-- Habit cards will be rendered here by JavaScript -->
+                            <div class="p-4 bg-gray-50 rounded-lg text-center text-gray-500">${getText('loadingHabits')}</div>
+                         </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Column 3: Gamification and Customization (Stacks below main content on small screens) -->
+            <div class="lg:col-span-1 space-y-6">
+                
+                <!-- NEW: 5. Create Custom Habit Form -->
+                <div class="bg-white p-4 sm:p-6 rounded-xl shadow-lg border-t-4 border-blue-500">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4 flex items-center">
+                        <i data-lucide="plus-circle" class="w-5 h-5 mr-2 text-blue-500"></i>
+                        Custom Habit
+                    </h2>
+                    <div class="space-y-3">
+                        <!-- Habit Name -->
+                        <div>
+                            <label for="custom-habit-name" class="block text-xs font-medium text-gray-700 mb-1">Habit Name</label>
+                            <input type="text" id="custom-habit-name" class="w-full border border-gray-300 rounded-lg p-2 text-sm focus:ring-blue-500 focus:border-blue-500" placeholder="e.g., Read for 30 mins" required>
+                        </div>
+                        
+                        <!-- Score Value -->
+                       
+
+                        <!-- Description -->
+                        <div>
+                            <label for="custom-habit-desc" class="block text-xs font-medium text-gray-700 mb-1">Description</label>
+                            <textarea id="custom-habit-desc" rows="2" class="w-full border border-gray-300 rounded-lg p-2 text-sm focus:ring-blue-500 focus:border-blue-500" placeholder="write a short description"></textarea>
+                        </div>
+
+                        <!-- Icon and Color Row -->
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label for="custom-habit-icon" class="block text-xs font-medium text-gray-700 mb-1">icon</label>
+                                <select id="custom-habit-icon" class="w-full border border-gray-300 rounded-lg p-2 text-sm focus:ring-blue-500 focus:border-blue-500">
+                                    <!-- Options rendered by JS: renderCustomHabitFormOptions() -->
+                                </select>
+                            </div>
+                            <div>
+                                <label for="custom-habit-color" class="block text-xs font-medium text-gray-700 mb-1">color</label>
+                                <select id="custom-habit-color" class="w-full border border-gray-300 rounded-lg p-2 text-sm focus:ring-blue-500 focus:border-blue-500">
+                                    <!-- Options rendered by JS: renderCustomHabitFormOptions() -->
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Submit Button -->
+                        <button onclick="addCustomHabit()" class="w-full py-2.5 mt-2 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-colors shadow-md flex items-center justify-center">
+                            <i data-lucide="check" class="w-5 h-5 mr-2"></i>
+                            Add The habit and complete it
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 4. Habit Inspiration Card (Suggestions) -->
+                <div class="bg-white p-4 sm:p-6 rounded-xl shadow-lg border-t-4 border-green-500">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4 flex items-center">
+                        <i data-lucide="sparkles" class="w-5 h-5 mr-2 text-green-500"></i>
+                        Some Inspirational Habits
+                    </h2>
+                    <div id="habit-suggestion-list" class="space-y-3">
+                        <!-- Suggestions loaded by JS (renderSuggestions) -->
+                        <div class="text-sm text-center text-gray-500">write a short description about based on habit</div>
+                    </div>
+                </div>
+
+                <!-- Challenges Card -->
+                <div class="bg-white p-4 sm:p-6 rounded-xl shadow-lg border-t-4 border-purple-500">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4 flex items-center">
+                        <i data-lucide="zap" class="w-5 h-5 mr-2 text-purple-500"></i>
+                        View All Challenges
+                    </h2>
+                    <ul class="space-y-3">
+                        <li class="p-3 bg-purple-50 rounded-lg flex items-center justify-between">
+                            <span class="text-sm font-medium text-purple-800">No Plastic Week</span>
+                            <span class="text-xs text-purple-600 font-bold bg-purple-200 px-2 py-0.5 rounded-full">Active</span>
+                        </li>
+                        <li class="p-3 bg-gray-100 rounded-lg flex items-center justify-between">
+                            <span class="text-sm font-medium text-gray-700">Bike-to-Work Month</span>
+                            <span class="text-xs text-gray-500 bg-gray-300 px-2 py-0.5 rounded-full">Upcoming</span>
+                        </li>
+                    </ul>
+                    <button class="mt-4 w-full text-center text-sm font-semibold text-purple-600 hover:text-purple-800">View All challenges</button>
+                </div>
+
+                <!-- Badges Card -->
+                <div class="bg-white p-4 sm:p-6 rounded-xl shadow-lg border-t-4 border-pink-500">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4 flex items-center">
+                         <i data-lucide="badge-check" class="w-5 h-5 mr-2 text-pink-500"></i>
+                        Earn Badges
+                    </h2>
+                    <div class="grid grid-cols-4 gap-3">
+                        <div class="text-center">
+                            <i data-lucide="shield-check" class="w-8 h-8 text-pink-500 mx-auto"></i>
+                            <span class="block text-xs text-gray-600 mt-1">Eco Hero</span>
+                        </div>
+                        <div class="text-center opacity-50 grayscale">
+                            <i data-lucide="leaf" class="w-8 h-8 text-gray-400 mx-auto"></i>
+                            <span class="block text-xs text-gray-600 mt-1">Water Saver</span>
+                        </div>
+                        <div class="text-center opacity-50 grayscale">
+                            <i data-lucide="bolt" class="w-8 h-8 text-gray-400 mx-auto"></i>
+                            <span class="block text-xs text-gray-600 mt-1">Energy Star</span>
+                        </div>
+                        <div class="text-center">
+                            <i data-lucide="rocket" class="w-8 h-8 text-teal-500 mx-auto"></i>
+                            <span class="block text-xs text-gray-600 mt-1">7-Day Streak</span>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </main>
+        
+        <!-- Footer / Debug Info -->
+        <footer class="mt-10 py-4 text-center text-xs text-gray-400 border-t border-gray-200">
+            HabitGrid: Local Progress Tracker | Data is stored in your browser's local storage.
+        </footer>
+
+    </div>
+
+    <!-- ACTION Modal (Dynamic Modal for Notifications) -->
+    <div id="action-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 z-50 hidden modal-transition flex items-center justify-center p-4">
+        <div class="bg-white p-6 sm:p-8 rounded-xl shadow-2xl max-w-sm w-full transform scale-100 transition-transform duration-300">
+            <div class="text-center">
+                <div id="modal-icon-container" class="inline-block rounded-full p-4 bg-purple-500 mb-4">
+                    <div id="modal-icon">
+                        <!-- Icon will be dynamically injected here -->
+                    </div>
+                </div>
+                
+                <h3 id="modal-title" class="text-xl sm:text-2xl font-bold text-gray-800 mb-2">Modal Title</h3>
+                <p id="modal-message" class="text-sm sm:text-base text-gray-600 mb-6">Modal Message.</p>
+                <button 
+                    onclick="hideModal()" 
+                    id="modal-button" 
+                    class="w-full bg-purple-500 text-white py-3 rounded-lg font-semibold hover:bg-purple-600 transition-colors shadow-lg"
+                >
+                    Awesome!
+                </button>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
